@@ -2,6 +2,7 @@ const os = require('os');
 const { exec } = require('child_process');
 const mqtt = require('mqtt');
 const fs = require('fs');
+const http = require('http');
 
 // ============ 1. VARIABLEN & CONFIG ============
 
@@ -13,8 +14,39 @@ let mqttConfig = {
     user: process.env.MQTT_USER || '',
     password: process.env.MQTT_PASSWORD || '',
     topicPrefix: process.env.MQTT_TOPIC_PREFIX || 'homeassistant/sensor/system_monitor',
-    updateInterval: parseInt(process.env.UPDATE_INTERVAL || 5)
+    updateInterval: parseInt(process.env.UPDATE_INTERVAL || 10)
 };
+
+// Träge Werte (Add-ons, Integrationen, Automationen, Log, Version) nur alle 5 Minuten
+const SLOW_INTERVAL = 300 * 1000;
+
+// Supervisor-API: über den Unix-Socket (ohne Token), sonst Fallback auf TCP mit Token
+const SUP_SOCKET = process.env.SUPERVISOR_SOCKET && fs.existsSync(process.env.SUPERVISOR_SOCKET)
+    ? process.env.SUPERVISOR_SOCKET : null;
+
+function supFetch(path, opts = {}) {
+    return new Promise((resolve, reject) => {
+        const req = http.request({
+            ...(SUP_SOCKET ? { socketPath: SUP_SOCKET } : { host: 'supervisor', port: 80 }),
+            path,
+            method: 'GET',
+            headers: SUP_SOCKET ? {} : { Authorization: `Bearer ${process.env.SUPERVISOR_TOKEN}` },
+            signal: opts.signal,
+        }, res => {
+            let body = '';
+            res.setEncoding('utf8');
+            res.on('data', c => body += c);
+            res.on('end', () => resolve({
+                ok: res.statusCode >= 200 && res.statusCode < 300,
+                status: res.statusCode,
+                json: async () => JSON.parse(body),
+                text: async () => body,
+            }));
+        });
+        req.on('error', reject);
+        req.end();
+    });
+}
 
 // ============ 2. HILFSFUNKTIONEN ============
 
@@ -344,7 +376,7 @@ const restartData = trackRestartReason();
 async function getCoreVersion(callback) {
     const token = process.env.SUPERVISOR_TOKEN;
     try {
-        const response = await fetch("http://supervisor/core/api/config", { 
+        const response = await supFetch("/core/api/config", { 
             headers: { "Authorization": `Bearer ${token}` } 
         });
         const data = await response.json();
@@ -362,14 +394,14 @@ let isAddonFetching = false;
 
 async function getAddonStatus(callback) {
     const token = process.env.SUPERVISOR_TOKEN;
-    if (!token || isAddonFetching) return; 
+    if ((!token && !SUP_SOCKET) || isAddonFetching) return; 
 
     isAddonFetching = true;
     let totalCpu = 0;
     let totalRam = 0;
 
     try {
-        const response = await fetch("http://supervisor/addons", { 
+        const response = await supFetch("/addons", { 
             headers: { "Authorization": `Bearer ${token}` },
             signal: AbortSignal.timeout(10000) // Erhöht auf 10s für viele Add-ons
         });
@@ -390,7 +422,7 @@ async function getAddonStatus(callback) {
                 if (isRunning) {
                     try {
                         // Stats Abruf mit etwas mehr Puffer (3s)
-                        const sRes = await fetch(`http://supervisor/addons/${a.slug}/stats`, { 
+                        const sRes = await supFetch(`/addons/${a.slug}/stats`, { 
                             headers: { "Authorization": `Bearer ${token}` },
                             signal: AbortSignal.timeout(3000) 
                         });
@@ -449,7 +481,7 @@ async function getAddonStatus(callback) {
 async function getIntegrationStatus(callback) {
     const token = process.env.SUPERVISOR_TOKEN;
     try {
-        const response = await fetch("http://supervisor/core/api/config", { headers: { "Authorization": `Bearer ${token}` } });
+        const response = await supFetch("/core/api/config", { headers: { "Authorization": `Bearer ${token}` } });
         const data = await response.json();
         if (data && data.components) {
             const systemKeywords = ['analytics', 'application_credentials', 'assist_pipeline', 'assist_satellite', 'automation', 'ai_task', 'alarm_control_panel', 'blueprint', 'bluetooth_adapters', 'button', 'camera', 'cloud', 'co2signal', 'conversation', 'counter', 'cover', 'default_config', 'device_automation', 'device_tracker', 'diagnostics', 'dhcp', 'event', 'fan', 'ffmpeg', 'file', 'file_upload', 'google_translate', 'go2rtc', 'hardware', 'hassio', 'history', 'homeassistant_alerts', 'humidifier', 'image', 'image_upload', 'input_', 'intent', 'labs', 'light', 'lock', 'logbook', 'logger', 'lovelace', 'media_player', 'media_source', 'my', 'network', 'notify', 'number', 'onboarding', 'panel_custom', 'persistent_notification', 'recorder', 'remote', 'repairs', 'scene', 'schedule', 'script', 'search', 'select', 'sensor', 'siren', 'ssdp', 'stream', 'stt', 'switch', 'system_health', 'system_log', 'tag', 'template', 'text', 'time', 'timer', 'todo', 'trace', 'tts', 'update', 'usage_prediction', 'usb', 'utility_meter', 'vacuum', 'valve', 'wake_word', 'water_heater', 'web_rtc', 'webhook', 'websocket_api', 'weather', 'zeroconf', 'zone', 'person', 'binary_sensor', 'climate', 'config', 'energy', 'frontend', 'api', 'auth', 'http'];
@@ -477,18 +509,14 @@ async function getAutomations(callback) {
     // 1. Harte Sperre: Wenn gerade ein Abruf läuft, sofort abbrechen
     if (isFetching) return;
 
-    // 2. Start-Verzögerung: In den ersten 60s nach Skriptstart gar nichts tun
-    if (!initialDelayPassed) {
-        setTimeout(() => { initialDelayPassed = true; }, 60000);
-        return; 
-    }
+    // Start-Verzögerung übernimmt jetzt publishSlow (erster Abruf 70 s nach dem Start)
 
     isFetching = true;
     const token = process.env.SUPERVISOR_TOKEN;
-    const url = "http://supervisor/core/api/states";
+    const url = "/core/api/states";
 
     try {
-        const response = await fetch(url, { 
+        const response = await supFetch(url, { 
             headers: { "Authorization": `Bearer ${token}` },
             signal: AbortSignal.timeout(10000) // Timeout nach 10s, falls API hängt
         });
@@ -531,7 +559,7 @@ async function getAutomations(callback) {
 
 async function getErrorLogs(callback) {
     try {
-        const response = await fetch("http://supervisor/core/api/error_log", { 
+        const response = await supFetch("/core/api/error_log", { 
             headers: { "Authorization": `Bearer ${process.env.SUPERVISOR_TOKEN}` } 
         });
         const text = await response.text();
@@ -608,7 +636,7 @@ function startMQTTPublishing() {
     setInterval(() => {
         if (!mqttEnabled || !mqttClient) return;
 
-        // GRUPPE 1: ECHTZEIT (5s Takt)
+        // GRUPPE 1: ECHTZEIT (Takt = update_interval)
         getCPUFreq(f => mqttClient.publish(`${mqttConfig.topicPrefix}/cpu_info`, JSON.stringify({ freq: f })));
         getThermalData(t => mqttClient.publish(`${mqttConfig.topicPrefix}/thermal`, JSON.stringify({ temp: t.temp })));
         mqttClient.publish(`${mqttConfig.topicPrefix}/system_stats`, JSON.stringify(getSystemStats()));
@@ -626,54 +654,58 @@ function startMQTTPublishing() {
 
         getNetworkSpeed(net => mqttClient.publish(`${mqttConfig.topicPrefix}/network_speed`, JSON.stringify(net)));
         getDiskIO(io => mqttClient.publish(`${mqttConfig.topicPrefix}/disk_io`, JSON.stringify(io)));
-
-        // GRUPPE 3: HINTERGRUND (Träge Abfragen mit Listen-Attributen)
-        setImmediate(() => {
-            getDiskSpace(d => mqttClient.publish(`${mqttConfig.topicPrefix}/disk`, JSON.stringify(d)));
-            getDiskType(info => mqttClient.publish(`${mqttConfig.topicPrefix}/disk_info`, JSON.stringify(info)));
-            
-            getAddonStatus(d => {
-                mqttClient.publish(`${mqttConfig.topicPrefix}/addons`, JSON.stringify({ 
-                    total: d.total,
-                    running: d.running,
-                    updates_count: d.updates_count,
-                    updates_list: d.updates_list,
-                    running_list: d.running_list 
-                }));
-            });
-
-            getIntegrationStatus(d => {
-                mqttClient.publish(`${mqttConfig.topicPrefix}/integrations`, JSON.stringify({ 
-                    okCount: d.okCount, 
-                    total: d.total, 
-                    list: d.list 
-                }));
-            });
-
-            getAutomations(d => {
-                mqttClient.publish(`${mqttConfig.topicPrefix}/automations`, JSON.stringify({ 
-                    total: d.total, 
-                    active: d.active, 
-                    inactive: d.inactive, 
-                    active_list: d.active_list 
-                }));
-            });
-
-            getErrorLogs(d => {
-                mqttClient.publish(`${mqttConfig.topicPrefix}/logs`, JSON.stringify({ 
-                    count: d.count, 
-                    list: d.list 
-                }));
-            });
-            
-            getCoreVersion(v => {
-                mqttClient.publish(`${mqttConfig.topicPrefix}/version`, JSON.stringify({ 
-                    version: v.version, 
-                    device_display: `${dev.icon} ${dev.device}` 
-                }));
-            });
-        });
     }, mqttConfig.updateInterval * 1000);
+
+    // GRUPPE 3: HINTERGRUND (träge Abfragen mit Listen-Attributen), alle 5 Minuten
+    const publishSlow = () => {
+        if (!mqttEnabled || !mqttClient) return;
+        const dev = detectDevice();
+        getDiskSpace(d => mqttClient.publish(`${mqttConfig.topicPrefix}/disk`, JSON.stringify(d)));
+        getDiskType(info => mqttClient.publish(`${mqttConfig.topicPrefix}/disk_info`, JSON.stringify(info)));
+        
+        getAddonStatus(d => {
+            mqttClient.publish(`${mqttConfig.topicPrefix}/addons`, JSON.stringify({ 
+                total: d.total,
+                running: d.running,
+                updates_count: d.updates_count,
+                updates_list: d.updates_list,
+                running_list: d.running_list 
+            }));
+        });
+
+        getIntegrationStatus(d => {
+            mqttClient.publish(`${mqttConfig.topicPrefix}/integrations`, JSON.stringify({ 
+                okCount: d.okCount, 
+                total: d.total, 
+                list: d.list 
+            }));
+        });
+
+        getAutomations(d => {
+            mqttClient.publish(`${mqttConfig.topicPrefix}/automations`, JSON.stringify({ 
+                total: d.total, 
+                active: d.active, 
+                inactive: d.inactive, 
+                active_list: d.active_list 
+            }));
+        });
+
+        getErrorLogs(d => {
+            mqttClient.publish(`${mqttConfig.topicPrefix}/logs`, JSON.stringify({ 
+                count: d.count, 
+                list: d.list 
+            }));
+        });
+        
+        getCoreVersion(v => {
+            mqttClient.publish(`${mqttConfig.topicPrefix}/version`, JSON.stringify({ 
+                version: v.version, 
+                device_display: `${dev.icon} ${dev.device}` 
+            }));
+        });
+    };
+    setTimeout(publishSlow, 70 * 1000); // nach dem Start einmal (HA-API braucht ~60 s)
+    setInterval(publishSlow, SLOW_INTERVAL);
 }
 
 function initMQTT() {

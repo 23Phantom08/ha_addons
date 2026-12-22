@@ -1,4 +1,4 @@
 name: "23Phantom08 Home Assistant Add-ons"
 url: "https://github.com/23Phantom08/ha_addons"
 maintainer: "23Phantom08 <github.com/23Phantom08>"
-description: "MQTT Bridges & Automation Add-ons for Digimeto and Minol Customer Portals."
+description: "MQTT bridges for the Digimeto and Minol customer portals and Home Assistant system monitoring."

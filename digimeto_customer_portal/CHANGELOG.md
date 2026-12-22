@@ -1,5 +1,12 @@
 # Changelog - Digimeto Customer Portal
 
+## [1.2.1] - 2026-12-22
+
+### 🔧 Improvements
+- Removed permissions the add-on never used (`SYS_ADMIN`, Supervisor and Home Assistant API access) – Chromium already runs without sandbox
+
+---
+
 ## [1.2.0] - 2026-03-15
 
 ### 🐛 Bug Fixes

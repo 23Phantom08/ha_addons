@@ -1,5 +1,13 @@
 # Changelog - Minol Customer Portal
 
+## [1.1.1] - 2026-12-22
+
+### 🔧 Improvements
+- Old sensors from before 1.1.0 (`cold_water_total`, `hot_water_total`, `heating_total`) are removed from MQTT automatically – they were no longer updated
+- Passwords are now hidden in the add-on configuration (`password` type)
+- Removed architectures the Playwright image does not support (armhf, armv7, i386)
+- Billing start month and scan interval are validated (1–12, 1–168 h)
+
 ## [1.1.0] - 2026-02-10
 
 ### ✨ New Features

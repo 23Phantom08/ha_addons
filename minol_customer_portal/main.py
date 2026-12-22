@@ -44,8 +44,18 @@ def connect_mqtt():
         mqtt_client.connect(config["mqtt_host"], config["mqtt_port"], 60)
         mqtt_client.loop_start()
         logger.info("Verbunden mit MQTT")
+        remove_legacy_sensors()
     except Exception as e:
         logger.error(f"MQTT Fehler: {e}"); sys.exit(1)
+
+# Sensoren aus Versionen vor 1.1.0, die nicht mehr befüllt werden
+LEGACY_SENSORS = ("cold_water_total", "hot_water_total", "heating_total")
+
+def remove_legacy_sensors():
+    """Alte, gespeicherte MQTT-Nachrichten löschen, damit die Sensoren aus HA verschwinden."""
+    for uid in LEGACY_SENSORS:
+        for topic in (f"homeassistant/sensor/minol/{uid}/config", f"minol/{uid}/state", f"minol/{uid}/attributes"):
+            mqtt_client.publish(topic, "", qos=0, retain=True)
 
 def publish_discovery_config(sensor_type, unique_id, name, unit, icon, device_class, state_class=None, attributes_topic=None):
     topic = f"homeassistant/sensor/minol/{unique_id}/config"

@@ -1,4 +1,4 @@
-ARG BUILD_FROM=ghcr.io/hassio-addons/base:15.0.6
+ARG BUILD_FROM=ghcr.io/hassio-addons/base:22.0.0
 FROM $BUILD_FROM
 
 # Abhängigkeiten

@@ -6,8 +6,7 @@
 Home Assistant
     ↓
 Add-on Container
-    ├─ server.js (Node.js)
-    └─ script.js (Monitoring Logic)
+    └─ server.js (Node.js)
     ↓
 MQTT Broker
     ↓
@@ -16,7 +15,8 @@ Home Assistant Entities
 
 ## How It Works
 
-1. Add-on starts every 5 seconds (configurable)
+1. Live values (CPU, RAM, network, disk I/O) every `update_interval` seconds (default 10);
+   add-ons, integrations, automations, error log and version every 5 minutes
 2. Collects system stats: CPU, Memory, Disk, Network, Temperature
 3. Publishes to MQTT topics
 4. Home Assistant discovers entities automatically
@@ -40,7 +40,6 @@ Home Assistant Entities
 |------|---------|
 | config.yaml | Add-on configuration |
 | server.js | Main Node.js server |
-| script.js | Monitoring logic |
 | package.json | Dependencies (mqtt) |
 | Dockerfile | Container definition |
 | run | Startup script |
@@ -54,7 +53,7 @@ Home Assistant Entities
 | mqtt_user | string | empty | MQTT username |
 | mqtt_password | string | empty | MQTT password |
 | mqtt_topic_prefix | string | homeassistant/sensor/system_monitor | Topic prefix |
-| update_interval | int | 5 | Update interval (seconds) |
+| update_interval | int | 10 | Update interval for live values (seconds, 5–3600) |
 | enable_mqtt | bool | true | Enable MQTT publishing |
 
 ## Dependencies
